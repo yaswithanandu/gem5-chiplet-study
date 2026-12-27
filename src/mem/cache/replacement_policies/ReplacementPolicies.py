@@ -175,3 +175,8 @@ class WeightedLRURP(LRURP):
     type = "WeightedLRURP"
     cxx_class = "gem5::replacement_policy::WeightedLRU"
     cxx_header = "mem/cache/replacement_policies/weighted_lru_rp.hh"
+
+class MyLRURP(BaseReplacementPolicy):
+    type = "MyLRURP"
+    cxx_class = "gem5::replacement_policy::MyLRU"
+    cxx_header = "mem/cache/replacement_policies/my_lru_rp.hh"
