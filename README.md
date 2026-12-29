@@ -137,3 +137,13 @@ python3 scripts/plot.py
 | `results/results.csv`, `results/fig_*.png` | all 69 runs and the figures |
 | `src/mem/cache/replacement_policies/my_lru_rp.*` | the LIP replacement policy |
 | `configs/learning_gem5/part1/two_level_mylru.py` | classic-cache config for policy comparisons |
+
+## Built on gem5
+
+This project builds on the [gem5 simulator](https://github.com/gem5/gem5) (v26.0), its Ruby memory system and the Garnet 3.0 network model. The gem5 source is distributed under the BSD-3-Clause license (see `LICENSE`), and gem5's original README is kept as `README-gem5.md`. My own changes are listed in the [diff against gem5](https://github.com/yaswithanandu/gem5-chiplet-study/compare/gem5-base...main).
+
+If you build on this work, please cite gem5 and Garnet:
+
+- J. Lowe-Power et al., "The gem5 Simulator: Version 20.0+," arXiv:2007.03152, 2020.
+- N. Agarwal, T. Krishna, L.-S. Peh, N. K. Jha, "GARNET: A Detailed On-Chip Network Model inside a Full-System Simulator," ISPASS 2009.
+- S. Bharadwaj, J. Yin, B. Beckmann, T. Krishna, "Kite: A Family of Heterogeneous Interposer Topologies Enabled via Accurate Interconnect Modeling," DAC 2020 (HeteroGarnet / Garnet 3.0).
