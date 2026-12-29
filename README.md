@@ -1,5 +1,7 @@
 # Chiplet Interconnect Study in gem5 (Garnet 3.0)
 
+**My changes on top of gem5:** [view the diff against gem5 v26](https://github.com/yaswithanandu/gem5-chiplet-study/compare/gem5-base...main)
+
 How much does a slow die-to-die link cost a chiplet CPU, which workloads feel it, and where should the shared cache live?
 This project builds an AMD EPYC-style chiplet system (compute dies around a central I/O die) on gem5's Garnet 3.0 network model, sweeps link latency, width and chiplet count over 69 simulations, and explains the results with a simple die-crossing model that predicts the measured traffic within about 4%.
 
