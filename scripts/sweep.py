@@ -24,19 +24,23 @@ def configs():
             for w, c, l in itertools.product(WORKLOADS, [1, 2, 4], [1, 5, 10, 20, 40])]
     width = [dict(workload=w, ccds=2, d2d_lat=10, width=wd)
              for w, wd in itertools.product(WORKLOADS, [128, 64, 32])]
-    for c in main + width:
+    place = [dict(workload=w, ccds=c, d2d_lat=l, width=128, l2="iod")
+             for w, c, l in itertools.product(WORKLOADS, [2, 4], [1, 10, 40])]
+    for c in main + width+place:
         if outdir(c) not in seen:
             seen.add(outdir(c))
             yield c
 
 def outdir(c):
-    return f"results/{c['workload']}_c{c['ccds']}_l{c['d2d_lat']}_w{c['width']}"
+    return (f"results/{c['workload']}_c{c['ccds']}_l{c['d2d_lat']}_w{c['width']}"
+            + ("_l2iod" if c.get("l2") == "iod" else ""))
 
 def roi_block(path):
     blocks = open(path).read().split("---------- Begin Simulation Statistics ----------")
     return blocks[1] if len(blocks) > 1 else ""
 
 def run(c):
+    c = dict({"l2": "dist"}, **c)
     d = outdir(c)
     args, expect = WORKLOADS[c["workload"]]
     log = os.path.join(d, "run.log")
@@ -49,7 +53,8 @@ def run(c):
                "--l1d_size=32kB", "--l1i_size=32kB", "--l2_size=256kB",
                "--mem-size=512MB", f"--link-width-bits={c['width']}",
                "-c", args[0]] + (["-o", " ".join(args[1:])] if len(args) > 1 else [])
-        env = dict(os.environ, CCDS=str(c["ccds"]), D2D_LAT=str(c["d2d_lat"]))
+        env = dict(os.environ, CCDS=str(c["ccds"]), D2D_LAT=str(c["d2d_lat"]),
+                   L2_ON_IOD="1" if c["l2"] == "iod" else "0")
         with open(log, "w") as f:
             subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT, env=env)
     row = dict(c, ok=expect in open(log).read())

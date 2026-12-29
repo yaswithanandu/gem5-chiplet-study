@@ -15,6 +15,7 @@ class Chiplet(SimpleTopology):
         num_ccds = int(os.environ.get("CCDS", "2"))
         d2d_lat = int(os.environ.get("D2D_LAT", str(options.link_latency)))
         d2d_width = int(os.environ.get("D2D_WIDTH", "0"))   # 0 = same width as routers
+        l2_on_iod = os.environ.get("L2_ON_IOD", "0") == "1"
         assert num_cores % num_ccds == 0
         cpc = num_cores // num_ccds          # cores per chiplet
         iod = num_cores                      # router id of the I/O die
@@ -32,7 +33,7 @@ class Chiplet(SimpleTopology):
             if "L1Cache" in name:
                 r = l1 % num_cores; l1 += 1
             elif "L2Cache" in name:
-                r = l2 % num_cores; l2 += 1
+                r = iod if l2_on_iod else l2 % num_cores; l2 += 1
             else:
                 r = iod
             ext_links.append(ExtLink(link_id=link_id, ext_node=n,

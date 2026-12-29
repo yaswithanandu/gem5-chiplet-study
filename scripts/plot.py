@@ -15,8 +15,11 @@ plt.rcParams.update({"font.size": 10, "text.color": INK, "axes.labelcolor": INK2
                      "axes.edgecolor": GRID, "axes.spines.top": False,
                      "axes.spines.right": False})
 
-df = pd.read_csv("results/results.csv")
-df = df[df["ok"]]
+allruns = pd.read_csv("results/results.csv")
+allruns = allruns[allruns["ok"]]
+if "l2" not in allruns:
+    allruns["l2"] = "dist"
+df = allruns[allruns.l2 == "dist"]                 # figures 1-2: distributed L2 only
 lat = df[df["width"] == 128].copy()
 base = lat[(lat.ccds == 1) & (lat.d2d_lat == 1)].set_index("workload")["sim_seconds"]
 lat["slowdown"] = lat.sim_seconds / lat.workload.map(base)
@@ -74,4 +77,37 @@ ax.set_title("Narrower network links (2 CCDs, 10-cycle die-to-die link)",
              loc="left", fontsize=11, color=INK)
 fig.tight_layout()
 fig.savefig("results/fig_link_width.png", dpi=200)
-print("wrote results/fig_d2d_latency.png and results/fig_link_width.png")
+
+# Figure 3: L2 placement (distributed vs on the IOD), 4 CCDs
+PLACE = {"dist": ("#257de0", "L2 next to cores"), "iod": ("#f47230", "L2 on IOD")}
+p = allruns[(allruns.ccds == 4) & (allruns.width == 128) & (allruns.d2d_lat.isin([1, 10, 40]))]
+if (p.l2 == "iod").any():
+    fig, axes = plt.subplots(1, 3, figsize=(11, 3.8))
+    for ax, wl in zip(axes, TITLES):
+        ends = []
+        for pl, (color, name) in PLACE.items():
+            s = p[(p.workload == wl) & (p.l2 == pl)].sort_values("d2d_lat")
+            ax.plot(s.d2d_lat, s.sim_seconds * 1e3, color=color, lw=2, marker="o", ms=5,
+                    markeredgecolor="white", markeredgewidth=1.5)
+            ends.append([s.sim_seconds.iloc[-1] * 1e3, s.sim_seconds.iloc[-1] * 1e3, name, color])
+        ends.sort()
+        ax.set_ylim(bottom=0)
+        lo, hi = ax.get_ylim()
+        for i in range(1, len(ends)):
+            ends[i][1] = max(ends[i][1], ends[i - 1][1] + 0.08 * (hi - lo))
+        for y, ylab, name, color in ends:
+            ax.annotate(f"{name}  {y:.2f} ms", (40, y), xytext=(43, ylab), textcoords="data",
+                        va="center", fontsize=9, color=INK,
+                        arrowprops=dict(arrowstyle="-", color=color, lw=1)
+                        if abs(ylab - y) > 0.02 * (hi - lo) else None)
+        ax.set_title(TITLES[wl], loc="left", fontsize=11, color=INK)
+        ax.set_xlabel("Die-to-die link latency (cycles)")
+        ax.set_xticks([1, 10, 40])
+        ax.set_xlim(0, 70)
+        ax.grid(axis="y", color=GRID, lw=0.8)
+    axes[0].set_ylabel("ROI time (ms), 4 CCDs")
+    fig.suptitle("Moving the L2 onto the IOD helps streaming but hurts sharing",
+                 x=0.01, ha="left", fontsize=12, color=INK)
+    fig.tight_layout()
+    fig.savefig("results/fig_l2_placement.png", dpi=200)
+print("wrote figures to results/")
