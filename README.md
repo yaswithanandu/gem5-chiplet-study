@@ -1,109 +1,137 @@
-# The gem5 Simulator
+# Chiplet Interconnect Study in gem5 (Garnet 3.0)
 
-This is the repository for the gem5 simulator. It contains the full source code
-for the simulator and all tests and regressions.
+How much does a slow die-to-die link cost a chiplet CPU, which workloads feel it, and where should the shared cache live?
+This project builds an AMD EPYC-style chiplet system (compute dies around a central I/O die) on gem5's Garnet 3.0 network model, sweeps link latency, width and chiplet count over 69 simulations, and explains the results with a simple die-crossing model that predicts the measured traffic within about 4%.
 
-The gem5 simulator is a modular platform for computer-system architecture
-research, encompassing system-level architecture as well as processor
-microarchitecture. It is primarily used to evaluate new hardware designs,
-system software changes, and compile-time and run-time system optimizations.
+**Headline results**
+- Memory-bound code slows **2.60×** at a 40-cycle die-to-die link with 4 chiplets, against **1.75×** with 1 chiplet: with a shared L2 spread across chiplets, adding chiplets multiplies die-to-die crossings.
+- Moving the L2 onto the I/O die makes streaming **1.52× faster** at 40 cycles and makes its latency sensitivity independent of chiplet count, but makes a sharing-heavy workload up to **41% slower**. Neither placement wins everywhere.
+- A die-crossing model predicted the growth in I/O-die traffic as 1.5× / 1.75× (2 / 4 chiplets); gem5 measured **1.54× / 1.81×**.
 
-The main website can be found at <http://www.gem5.org>.
+## System modelled
 
-## Testing and code coverage status
+```
+ [CCD0: core0, core1 | L1s + L2 banks 0,1] ═══╗
+                                              ╠═══ [IOD: 4 directories + memory controllers]
+ [CCD1: core2, core3 | L1s + L2 banks 2,3] ═══╝
+     fast links inside a chiplet                  slow die-to-die links (D2D_LAT)
+```
 
-**Note**: These regard tests run on the develop branch of gem5:
-<https://github.com/gem5/gem5/tree/develop>.
+| Component | Setting |
+|---|---|
+| Simulator | gem5 v26.0, X86, syscall-emulation mode |
+| Cores | 4 × `X86TimingSimpleCPU` (in-order, one outstanding miss per core) |
+| Coherence | Ruby, MESI_Two_Level: private 32 KiB L1I/L1D, shared L2 of 4 × 256 KiB banks |
+| Memory | 512 MiB over 4 directories / memory channels, all on the I/O die |
+| Network | Garnet 3.0, one router per core plus one I/O-die router, 128-bit links, table routing |
+| Topology | `configs/topologies/Chiplet.py`: `CCDS` chiplets (1, 2 or 4) connected only through the I/O die; a tree, so routing cannot deadlock |
 
-[![Daily Tests](https://github.com/gem5/gem5/actions/workflows/daily-tests.yaml/badge.svg?branch=develop)](https://github.com/gem5/gem5/actions/workflows/daily-tests.yaml)
-[![Weekly Tests](https://github.com/gem5/gem5/actions/workflows/weekly-tests.yaml/badge.svg?branch=develop)](https://github.com/gem5/gem5/actions/workflows/weekly-tests.yaml)
-[![Compiler Tests](https://github.com/gem5/gem5/actions/workflows/compiler-tests.yaml/badge.svg?branch=develop)](https://github.com/gem5/gem5/actions/workflows/compiler-tests.yaml)
-[![codecov](https://codecov.io/gh/gem5/gem5/branch/develop/graph/badge.svg)](https://app.codecov.io/gh/gem5/gem5/tree/develop)
+The topology file is driven by environment variables so sweeps need no edits to gem5: `CCDS`, `D2D_LAT` (die-to-die link latency in network cycles), `L2_ON_IOD` (attach all L2 banks to the I/O die) and `D2D_WIDTH` (see Limitations).
 
-## Getting started
+## Workloads
 
-A good starting point is <http://www.gem5.org/about>, and for
-more information about building the simulator and getting started
-please see <http://www.gem5.org/documentation> and
-<http://www.gem5.org/documentation/learning_gem5/introduction>.
+Every benchmark marks its parallel section with gem5 `m5ops` (`m5_reset_stats` / `m5_dump_stats`), so all numbers cover the region of interest only, without program startup. Every run is also checked against a fixed answer: a sweep run counts only if the program printed it.
 
-## Building gem5
+| Workload | What it stresses | Must print |
+|---|---|---|
+| `bench/false_sharing.c` | 4 counters in one cache line: coherence ping-pong | `mode=0 sum=80000` |
+| `bench/stream_private.c` | each thread streams its own 1 MiB array (4 MiB total, larger than the L2): memory traffic through the I/O die | `stream sum=8589410304` |
+| `bench/stencil.c` | 1D stencil with neighbour exchange and a sense-reversing spin barrier | `stencil checksum=5135.297384` |
 
-To build gem5, you will need the following software: g++ or clang,
-Python (gem5 links in the Python interpreter), SCons, zlib 1.2+, GNU m4
-1.4+, and lastly protobuf if you want trace capture and playback support.
-Please see
-<http://www.gem5.org/documentation/general_docs/building> for more details
-concerning the minimum versions of these tools.
+## Results
 
-Once you have all dependencies resolved, execute
-`scons build/ALL/gem5.opt` to build an optimized version of the gem5 binary
-(`gem5.opt`) containing all gem5 ISAs. If you only wish to compile gem5 to
-include a single ISA, you can replace `ALL` with the name of the ISA. Valid
-options include `ARM`, `NULL`, `MIPS`, `POWER`, `RISCV`, `SPARC`, and `X86`
-The complete list of options can be found in the build_opts directory.
+### 1. Die-to-die latency × chiplet count
 
-See https://www.gem5.org/documentation/general_docs/building for more
-information on building gem5.
+![Slowdown vs die-to-die latency](results/fig_d2d_latency.png)
 
-## The Source Tree
+Slowdown is relative to 1 chiplet with a 1-cycle link.
 
-The main source tree includes these subdirectories:
+| Workload | 1 CCD @ 40 cycles | 2 CCDs @ 40 | 4 CCDs @ 40 |
+|---|---|---|---|
+| Private streaming | 1.75× | 2.31× | **2.60×** |
+| Stencil + spin barrier | 1.02× | 1.12× | 1.16× |
+| False sharing | 1.01× | 1.23× | 1.12× |
 
-* build_opts: pre-made default configurations for gem5
-* build_tools: tools used internally by gem5's build process.
-* configs: example simulation configuration scripts
-* ext: less-common external packages needed to build gem5
-* include: include files for use in other programs
-* site_scons: modular components of the build system
-* src: source code of the gem5 simulator. The C++ source, Python wrappers, and Python standard library are found in this directory.
-* system: source for some optional system software for simulated systems
-* tests: regression tests
-* util: useful utility programs and files
+- **Streaming is the most sensitive.** Each core waits for every miss, so the link latency adds directly to each miss.
+- **The stencil barely notices.** Its data stays in L1, and only the edge cells and the barrier cross between dies.
+- **False sharing is not monotonic,** and that is a real effect, not noise: when transfers get slower, the core that owns the line finishes more increments before losing it, so the total number of transfers falls (`Fwd_GETX` drops from 59,882 on a mesh to 33,013 with a 10-cycle die-to-die link). Changing the network changes how much coherence traffic there is, not just how fast it moves.
 
-## gem5 Resources
+### 2. Why more chiplets hurt: a die-crossing model
 
-To run full-system simulations, you may need compiled system firmware, kernel
-binaries and one or more disk images, depending on gem5's configuration and
-what type of workload you're trying to run. Many of these resources can be
-obtained from <https://resources.gem5.org>.
+The L2 is shared and its addresses are interleaved across all 4 core routers. An L1 miss to an L2 bank on another chiplet has to go through the I/O die; an L2 miss goes to the directories on the I/O die. Counting passes through the I/O-die router for one streaming miss:
 
-More information on gem5 Resources can be found at
-<https://www.gem5.org/documentation/general_docs/gem5_resources/>.
+- 1 CCD: every L2 bank is local, so 2 passes (request to the directory and its reply).
+- 2 CCDs: half the banks are remote, so (2 + 4) / 2 = 3 passes.
+- 4 CCDs: three quarters are remote, so (2 + 3 × 4) / 4 = 3.5 passes.
 
-## Getting Help, Reporting bugs, and Requesting Features
+| Streaming, 10-cycle link | Predicted vs 1 CCD | Measured I/O-die router activity vs 1 CCD |
+|---|---|---|
+| 2 CCDs | 1.50× | **1.54×** (1.70 M vs 1.11 M flits) |
+| 4 CCDs | 1.75× | **1.81×** (2.00 M vs 1.11 M flits) |
 
-We provide a variety of channels for users and developers to get help, report
-bugs, requests features, or engage in community discussions. Below
-are a few of the most common we recommend using.
+The same model explains the slopes: from 1 to 40 cycles, streaming runtime grew by 2.58 ms (1 CCD), 4.51 ms (2) and 5.55 ms (4), that is 1.75× and 2.15× the 1-CCD slope. The model's count of die crossings per miss predicts 2× and 2.5×; overlap between requests in the network plausibly accounts for the gap.
 
-* **GitHub Discussions**: A GitHub Discussions page. This can be used to start
-discussions or ask questions. Available at
-<https://github.com/orgs/gem5/discussions>.
-* **GitHub Issues**: A GitHub Issues page for reporting bugs or requesting
-features. Available at <https://github.com/gem5/gem5/issues>.
-* **gem5-users@gem5.org**: A mailing list for users of gem5 to ask questions
-or start discussions. To join the mailing list please visit
-<https://www.gem5.org/mailing_lists>.
-* **gem5-dev@gem5.org**: A mailing list for developers of gem5 to ask questions
-or start discussions. To join the mailing list please visit
-<https://www.gem5.org/mailing_lists>.
+Note: Garnet's `average_hops` *falls* as chiplets are added (1.85 → 1.63 → 1.26) because it counts every router hop. With 1 CCD the cores form a chain (many hops, none between dies); with 4 CCDs the network is a star (few hops, all between dies). Hop count measures the network's shape, not die crossings.
 
-## Contributing to gem5
+### 3. Where should the L2 live?
 
-We hope you enjoy using gem5. When appropriate we advise sharing your
-contributions to the project. <https://www.gem5.org/contributing> can help you
-get started. Additional information can be found in the CONTRIBUTING.md file.
+![L2 placement](results/fig_l2_placement.png)
 
-## Funding
+`L2_ON_IOD=1` moves all four L2 banks onto the I/O-die router, next to memory.
 
-gem5 acknowledges past and ongoing funding from the National Science
-Foundation (NSF) under awards
-[OAC-2311888][nsf-oac] and [TIP-2533192][nsf-tip], and from the U.S. Department
-of Energy (DOE) under awards [DE-SC0024502][doe-24502] and
-[DE-SC0024206][doe-24206].
+| 4 CCDs, 40-cycle link | L2 next to cores | L2 on I/O die |
+|---|---|---|
+| Private streaming | 8.88 ms | **5.86 ms** (1.52× faster) |
+| False sharing | **1.78 ms** | 2.52 ms (41% slower) |
+| Stencil | 1.06 ms | 1.02 ms |
 
-[nsf-oac]: https://www.nsf.gov/awardsearch/showAward?AWD_ID=2311888
-[nsf-tip]: https://www.nsf.gov/awardsearch/show-award/?AWD_ID=2533192
-[doe-24502]: https://pamspublic.science.energy.gov/WebPAMSExternal/Interface/Common/ViewPublicAbstract.aspx?PRoleId=10&rtc=24&rv=cc328a17-8db6-42af-aa73-8e96b6ad93a2
-[doe-24206]: https://pamspublic.science.energy.gov/webpamsexternal/interface/awards/awardsearchexternal.aspx
+- **Streaming:** every miss now crosses between dies exactly twice, whatever the chiplet count. Runtime growth from 1 to 40 cycles is 2.61 ms (2 CCDs) and 2.63 ms (4 CCDs), matching the 1-CCD distributed case (2.58 ms) that also crosses twice, as the model predicts.
+- **False sharing:** with the L2 next to the cores, the hot line's home bank sat on CCD0 and nearby cores got cheap local transfers. With the L2 on the I/O die, every ownership transfer goes there first.
+- **Takeaway:** each layout loses on one kind of workload. The design that captures both benefits is a cache shared *within* each chiplet with memory on the I/O die, which is the arrangement AMD uses (an L3 per CCD).
+
+### 4. Link width
+
+![Link width](results/fig_link_width.png)
+
+At 2 chiplets and a 10-cycle link, narrowing every network link from 128 to 32 bits slows streaming 1.56×, false sharing 1.30× and the stencil 1.05×. This changes the whole network, not only the die-to-die links (see Limitations).
+
+### 5. Smaller findings along the way
+
+- **Unfairness:** with a slow die-to-die link, cores on the chiplet that holds the hot line's home bank keep winning it. Going from a 1- to a 10-cycle link cut the far chiplet's router activity by 36–48%, against 12–15% for the near chiplet.
+- **Replacement policy (warm-up):** on an L2-thrashing loop (320 KiB cycled through a 256 KiB L2), LRU missed 99.98% of the time; BIP and BRRIP cut misses to about 36% and runtime from 13.81 ms to 8.79 ms. A LIP policy written from scratch (`src/mem/cache/replacement_policies/my_lru_rp.*`, class `MyLRU`) reproduced gem5's `BIPRP` with `btp=0` tick for tick.
+
+## Limitations
+
+- **Narrow die-to-die links only (SerDes) deadlock in gem5 v26.** With `D2D_WIDTH=64` or `32`, Garnet 3.0's SerDes bridges hang during startup; one read stayed outstanding for over 434 µs. No upstream gem5 config exercises this path; the credit accounting in `NetworkBridge.cc` (`neutralize` / `extraCredit`) is the suspect. Bandwidth was therefore studied with uniform network width (`--link-width-bits`).
+- **Garnet cannot serve functional reads.** `pthread_barrier_wait` uses `futex`, which gem5 emulates with a functional memory read; if the line is in flight in Garnet, gem5 aborts. The stencil therefore uses an atomic spin barrier.
+- **In-order cores with one outstanding miss** add every extra cycle of latency straight to runtime. Out-of-order cores that overlap misses would show smaller penalties; the trends, not the absolute factors, are the result.
+- **Scale:** 4 cores and microbenchmarks, in syscall-emulation mode.
+
+## Reproduce
+
+```bash
+# gem5 with Ruby MESI_Two_Level
+python3 `which scons` build/X86/gem5.opt -j2
+(cd util/m5 && scons build/x86/out/m5)
+
+# benchmarks (static, with m5ops)
+for b in false_sharing stream_private stencil; do
+  gcc -O1 -static -pthread -I include -o bench/$b bench/$b.c -L util/m5/build/x86/out -lm5
+done
+
+# 69 runs (resumable; skips finished runs), then figures
+python3 scripts/sweep.py -j 2
+python3 scripts/plot.py
+```
+
+## Files
+
+| Path | Contents |
+|---|---|
+| `configs/topologies/Chiplet.py` | chiplet + I/O-die Garnet topology |
+| `configs/chiplet/ruby_baseline.py` | 4-core Ruby baseline (gem5 standard library) |
+| `bench/` | workloads |
+| `scripts/sweep.py`, `scripts/plot.py` | sweep runner (checks every run's answer) and figures |
+| `results/results.csv`, `results/fig_*.png` | all 69 runs and the figures |
+| `src/mem/cache/replacement_policies/my_lru_rp.*` | the LIP replacement policy |
+| `configs/learning_gem5/part1/two_level_mylru.py` | classic-cache config for policy comparisons |
